@@ -6,6 +6,7 @@ Purpose: End-to-end tests over every queries/qN.txt:
            1. the generator succeeds and the generated program runs on its
               own (as a separate process) without error;
            2. its result matches the equivalent standard SQL in qN.sql.
+         The ESQL versions in queries/esql/ are compared with the same qN.sql.
 """
 
 import glob
@@ -15,7 +16,7 @@ import sys
 
 import pytest
 
-from compare import all_query_names, compare_query
+from compare import all_esql_paths, all_query_names, compare_query
 from generator import main as generator
 
 QUERY_FILES = sorted(glob.glob("queries/q*.txt"))
@@ -31,7 +32,7 @@ def test_generated_program_runs(query_file, tmp_path):
     assert "rows)" in result.stdout
 
 
-@pytest.mark.parametrize("name", all_query_names())
+@pytest.mark.parametrize("name", all_query_names() + all_esql_paths())
 def test_matches_sql(name):
     """The generated program's rows equal the SQL query's rows (sorted, numbers rounded)."""
     matches, report = compare_query(name)

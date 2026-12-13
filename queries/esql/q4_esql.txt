@@ -1,0 +1,7 @@
+-- Query 4 as ESQL: the example from the "Overall Logic" handout (conditions separated by commas).
+select cust, count(ny.quant), sum(nj.quant), max(ct.quant)
+from sales
+group by cust; ny, nj, ct
+such that ny.cust = cust and ny.state = 'NY',
+          nj.cust = cust and nj.state = 'NJ',
+          ct.cust = cust and ct.state = 'CT';

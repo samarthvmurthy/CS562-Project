@@ -1,0 +1,7 @@
+-- Query 7 as ESQL: EMF hierarchy, month total as a share of the year total.
+select prod, month, sum(x.quant), sum(y.quant), sum(x.quant) / sum(y.quant)
+from sales
+where year = 2017
+group by prod, month; x, y
+such that x.prod = prod and x.month = month,
+          y.prod = prod;

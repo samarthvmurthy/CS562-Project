@@ -1,0 +1,5 @@
+-- Query 2 as ESQL: one grouping variable.
+select cust, avg(quant), avg(x.quant), count(x.quant)
+from sales
+group by cust; x
+such that x.state = 'NY';

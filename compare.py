@@ -10,7 +10,9 @@ Purpose: Show that a generated program gives the same answer as standard SQL.
 Usage:
     python compare.py q3              compare one query
     python compare.py q3 q5 q6        compare several
-    python compare.py --all           compare every queries/qN.txt that has a qN.sql
+    python compare.py queries/esql/q3_esql.txt
+                                      compare the ESQL version of q3 with q3.sql
+    python compare.py --all           compare every query, in both formats
     python compare.py q3 --show       also print both result tables
 """
 
@@ -27,11 +29,16 @@ from tabulate import tabulate
 
 from generator import default_output_path, generate
 from phi.errors import PhiError
-from phi.parser import parse_file
+from phi.esql import parse_any_file
 from sql import run_sql_file
 
 # Folder that holds the qN.txt / qN.sql pairs.
 QUERY_DIR = "queries"
+
+# Folder with the same queries written as ESQL (qN_esql.txt); they are
+# compared with the matching queries/qN.sql.
+ESQL_DIR = os.path.join(QUERY_DIR, "esql")
+ESQL_SUFFIX = "_esql"
 
 # Numbers are rounded to this many decimal places before comparing,
 # so 460.65 (Python float) and 460.6500000000 (PostgreSQL numeric) match.
@@ -39,9 +46,21 @@ DECIMAL_PLACES = 4
 
 
 def query_paths(name):
-    """Turn 'q3', 'queries/q3' or 'queries/q3.txt' into the (Phi file, SQL file) paths."""
+    """Return the (query file, SQL file) paths for a query name or file.
+
+    'q3' or 'queries/q3.txt' -> (queries/q3.txt, queries/q3.sql)
+    'queries/esql/q3_esql.txt' -> (that file, queries/q3.sql)
+    """
     base = os.path.splitext(os.path.basename(name))[0]
+    if os.path.isfile(name) and name.endswith(".txt"):
+        sql_base = base[:-len(ESQL_SUFFIX)] if base.endswith(ESQL_SUFFIX) else base
+        return name, os.path.join(QUERY_DIR, f"{sql_base}.sql")
     return os.path.join(QUERY_DIR, f"{base}.txt"), os.path.join(QUERY_DIR, f"{base}.sql")
+
+
+def natural_key(text):
+    """Sort key that puts q10 after q9."""
+    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", text)]
 
 
 def all_query_names():
@@ -51,9 +70,14 @@ def all_query_names():
         name = os.path.splitext(os.path.basename(path))[0]
         if os.path.exists(os.path.join(QUERY_DIR, f"{name}.sql")):
             names.append(name)
-    # Natural order, so q10 comes after q9.
-    return sorted(names, key=lambda name: [int(part) if part.isdigit() else part
-                                           for part in re.split(r"(\d+)", name)])
+    return sorted(names, key=natural_key)
+
+
+def all_esql_paths():
+    """Return the ESQL query files (queries/esql/qN_esql.txt) that have a matching qN.sql."""
+    paths = [path for path in glob.glob(os.path.join(ESQL_DIR, f"*{ESQL_SUFFIX}.txt"))
+             if os.path.exists(query_paths(path)[1])]
+    return sorted(paths, key=natural_key)
 
 
 def normalize_value(value):
@@ -83,7 +107,7 @@ def run_generated_program(program_path):
 def compare_query(name, show=False):
     """Generate, run and compare one query. Returns (matches: bool, report text)."""
     phi_path, sql_path = query_paths(name)
-    query = parse_file(phi_path)
+    query, _ = parse_any_file(phi_path)  # Phi operands or an ESQL query
     program_path = generate(query, phi_path, default_output_path(phi_path))
 
     generated_headers, generated_rows = run_generated_program(program_path)
@@ -123,7 +147,8 @@ def read_arguments(argv):
     """Read the command line options."""
     parser = argparse.ArgumentParser(description="Compare generated programs with standard SQL.")
     parser.add_argument("queries", nargs="*", help="query names such as q3 (or file paths)")
-    parser.add_argument("--all", action="store_true", help="compare every query in queries/")
+    parser.add_argument("--all", action="store_true",
+                        help="compare every query in queries/ and queries/esql/")
     parser.add_argument("--show", action="store_true", help="also print both result tables")
     return parser.parse_args(argv)
 
@@ -131,7 +156,7 @@ def read_arguments(argv):
 def main(argv=None):
     """Compare the requested queries and print one line per query. Returns the exit code."""
     args = read_arguments(argv)
-    names = all_query_names() if args.all else args.queries
+    names = all_query_names() + all_esql_paths() if args.all else args.queries
     if not names:
         print("Give query names (e.g. q3) or --all.", file=sys.stderr)
         return 2

@@ -1,0 +1,6 @@
+-- Query 9 as ESQL: min, max and count with date (BETWEEN) and day conditions.
+select prod, min(x.quant), max(x.quant), count(x.quant), min(y.date), max(y.date), count(y.quant)
+from sales
+group by prod; x, y
+such that x.date between '2018-01-01' and '2018-03-31' and y.state = 'PA' and y.day <= 7
+having count(x.quant) >= 50;

@@ -1,0 +1,7 @@
+-- Query 10 as ESQL: grouping variables with no matching rows (NULLs, count 0).
+select cust, prod, sum(x.quant), max(x.quant), count(x.quant), avg(y.quant)
+from sales
+where year = 2019
+group by cust, prod; x, y
+such that x.state = 'NY' and x.quant > 990,
+          y.state = 'TX';

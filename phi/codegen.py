@@ -228,7 +228,9 @@ class ProgramGenerator:
         w.line('"""')
         w.line("CS 562 Project: MF/EMF Query Processing Engine")
         w.line("Authors: Samarth Venkatesh Murthy (CWID: 20038506)")
-        w.line(f"Purpose: Evaluate the query in {self.source_name} with the mf-structure")
+        where_from = ("the query typed in interactively" if self.source_name == "interactive input"
+                      else f"the query in {self.source_name}")
+        w.line(f"Purpose: Evaluate {where_from} with the mf-structure")
         w.line("         scan algorithm. Only SELECT * FROM sales is sent to PostgreSQL;")
         w.line("         all filtering and aggregation happens in Python.")
         w.line()

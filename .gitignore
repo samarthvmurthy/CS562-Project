@@ -18,3 +18,6 @@ __pycache__/
 
 # Course reference material and notes (kept locally, not in the repo)
 /docs/
+
+# Generated programs: recreated by generator.py, compare.py and the tests
+/output/

@@ -1,0 +1,6 @@
+-- Query 5 as ESQL: y depends on an aggregate of x (two scans).
+select cust, avg(x.quant), count(y.quant)
+from sales
+group by cust; x, y
+such that x.cust = cust and x.state = 'NY',
+          y.cust = cust and y.state = 'NJ' and y.quant > avg(x.quant);

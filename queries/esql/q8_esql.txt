@@ -1,0 +1,5 @@
+-- Query 8 as ESQL: a condition using the group's own average.
+select cust, avg(quant), count(x.quant)
+from sales
+group by cust; x
+such that x.quant > avg(quant);

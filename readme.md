@@ -9,7 +9,8 @@ Ad-hoc OLAP queries written in standard SQL often need many joins, sub-queries a
 group-bys. MF and EMF queries (Chatziantoniou and Ross) express the same questions
 with *grouping variables* and a *such that* clause, and the Phi operator captures them.
 
-This engine takes the six operands of the Phi operator as input and **generates a
+This engine takes either an **ESQL query** or the **six operands of the Phi operator**
+as input. For a query, it works out the Phi operands itself. It then **generates a
 standalone Python program** that answers the query over the `sales` table in
 PostgreSQL using the mf-structure scan algorithm (Algorithm 3.1 of the EMF paper).
 
@@ -18,9 +19,11 @@ cursor. All filtering (including WHERE) and all aggregates (`sum`, `count`, `avg
 `min`, `max`) are computed in Python.
 
 ```
-queries/q3.txt ──► generator.py ──► output/q3_generated.py ──► result table
- (Phi operands)    parse, check,      standalone program:
-                   plan, generate     SELECT * FROM sales + scans in Python
+ESQL query ─┐
+            ├─► generator.py ──► output/q3_generated.py ──► result table
+Phi operands┘   parse, check,     standalone program:
+                classify, plan,   SELECT * FROM sales + scans in Python
+                generate
 ```
 
 ## Setup
@@ -61,14 +64,23 @@ Run these from the project folder with the virtual environment's Python
 
 | Command | What it does |
 |---|---|
-| `python generator.py queries/q3.txt` | Generate `output/q3_generated.py` |
+| `python generator.py queries/q3.txt` | Generate `output/q3_generated.py` (Phi input file) |
+| `python generator.py queries/esql/q3_esql.txt` | Same query written in ESQL: shows the Phi operands it worked out, then generates |
 | `python generator.py queries/q3.txt --run` | Generate it and run it right away |
 | `python generator.py queries/q3.txt --out my_query.py` | Save the program somewhere else |
+| `python generator.py` | Interactive input (see below) |
 | `python output/q3_generated.py` | Run a generated program on its own |
 | `python sql.py queries/q3.sql` | Run the equivalent standard SQL, same table format |
 | `python compare.py q3` | Generate, run and compare with the SQL (add `--show` to print both tables) |
-| `python compare.py --all` | Compare every query in `queries/` |
+| `python compare.py queries/esql/q3_esql.txt` | Compare the ESQL version of q3 with `q3.sql` |
+| `python compare.py --all` | Compare every query in `queries/` and `queries/esql/` |
 | `python -m pytest` | Run all unit tests and the end-to-end comparison of every query |
+
+The generator tells the two input formats apart by itself: a file whose first line starts
+with `select` (and is not the `SELECT ATTRIBUTE(S):` header) is read as an ESQL query.
+Before generating, it prints how it classified the query: a plain group-by, an MF query
+(each grouping variable stays within its own group) or an EMF query. It also prints the
+number of scans.
 
 Warnings (for example an aggregate missing from F-VECT that was added for you) are
 printed before the program is generated. Invalid input stops with a clear message
@@ -80,7 +92,85 @@ Error: SELECT CONDITION-VECT([σ]): Unknown column 'stat'. Columns of sales are:
     ^
 ```
 
-## Input format
+### Interactive input
+
+Run `python generator.py` with no file. It first asks how you want to enter the query:
+
+```
+How do you want to enter the query?
+  1. Type a query (ESQL), e.g. select cust, sum(x.quant) from sales group by cust; x such that x.state = 'NY'
+  2. Enter the Phi operands one section at a time (S, n, V, F-VECT, σ, G)
+```
+
+- **1. Query.** Type the ESQL query over one or more lines and end it with `;` or an
+  empty line. If it has a mistake, the error is shown and you type the query again.
+- **2. Phi operands.** It asks for each section in order, with an example: S, n, V,
+  F-VECT, then one predicate per grouping variable, then HAVING and WHERE. Type `NONE`
+  for an empty section.
+
+- **Checking:** each answer is checked right away. On a mistake the error is shown and
+  only that section is asked again. S is checked again after V, because only then is it
+  known which bare columns are grouping attributes.
+- **Saving:** at the end you can save the input as a query file (for example
+  `queries/my_query.txt`): the query itself, or the Phi sections in the spec format.
+  You can then re-run it with
+  `python generator.py queries/my_query.txt --run`.
+- **Running:** the program is saved to `output/<file name>_generated.py`, or to
+  `output/interactive_generated.py` if not saved, and you are asked whether to run it now.
+- **Quitting:** Ctrl-D or Ctrl-C quits.
+
+```
+SELECT ATTRIBUTE(S):
+  e.g. cust, 1_sum_quant, 2_sum_quant, 3_sum_quant
+> cust, 1_sum_quant, 2_sum_quant
+NUMBER OF GROUPING VARIABLES(n):
+  e.g. 3
+> 2
+...
+SELECT CONDITION-VECT([σ]):
+  One predicate per grouping variable, e.g. 1.state='NY' (or NONE for every row of the group)
+  variable 1> state='NY'
+  Error: The predicate of grouping variable 1 must use 1.column (like 1.state='NY') and no other variable's columns.
+  Please try again.
+  variable 1> 1.state='NY'
+```
+
+## Input format 1: ESQL query
+
+The extended SQL of MF/EMF queries. This is the spec example (`queries/esql/q3_esql.txt`):
+
+```
+select cust, sum(x.quant), sum(y.quant), sum(z.quant)
+from sales
+group by cust: x, y, z
+such that x.state = 'NY' and y.state = 'NJ' and z.state = 'CT'
+having sum(x.quant) > 2 * sum(y.quant) or avg(x.quant) > avg(z.quant);
+```
+
+How the engine turns it into Phi operands:
+
+| Part of the query | Becomes |
+|---|---|
+| `select` list | S (the text as typed is used for the column headers) |
+| `group by cust` part before `;` or `:` | V |
+| names after `;` or `:` (`x, y, z`) | grouping variables 1, 2, 3 in that order, so n = 3 |
+| `such that` | one predicate per grouping variable |
+| aggregates used anywhere | F-VECT |
+| `having` / `where` | G / WHERE |
+
+Rules:
+- **Clauses:** `from` must be `sales`. The clauses go in the order select, from, where,
+  group by, such that, having. Without `;` or `:` in the group by, it is a plain group-by (n = 0).
+- **Aggregates:** written as `sum(x.quant)`. An aggregate over the whole group is written
+  without a variable: `avg(quant)`.
+- **Such that conditions:** they may be separated by commas (handout style) or joined with
+  `and` (spec style). Each part goes to the grouping variable whose columns it uses. A part
+  may use the columns of only one variable, but it can use aggregates of others, e.g.
+  `y.quant > avg(x.quant)`. An `or` between different variables is not allowed; write one
+  condition per variable instead.
+- **Comments:** lines starting with `--` or `#` are comments, and a final `;` is optional.
+
+## Input format 2: Phi operands
 
 The input lists the Phi operands, one section per header (the format from the
 project spec). This is the spec example (`queries/q3.txt`):
@@ -149,9 +239,10 @@ The generated program never crashes on NULLs.
 
 ## Demo queries
 
-Each query has a Phi file (`queries/qN.txt`) and the equivalent standard SQL
-(`queries/qN.sql`). The SQL versions use outer joins so that groups with no matching
-rows still appear. All 10 match (`python compare.py --all`).
+Each query has a Phi file (`queries/qN.txt`), the same query in ESQL
+(`queries/esql/qN_esql.txt`) and the equivalent standard SQL (`queries/qN.sql`). The SQL
+versions use outer joins so that groups with no matching rows still appear. All 20
+query files (10 Phi + 10 ESQL) match their SQL (`python compare.py --all`).
 
 | Query | Shows |
 |---|---|
@@ -172,18 +263,21 @@ Note: the spec's sample query uses `year=2009`, but this data covers 2016 to 202
 
 ```
 generator.py        entry point: reads the query, generates the program, can run it
+phi/esql.py         reads an ESQL query and works out the Phi operands
 phi/parser.py       reads and checks the Phi sections into a PhiQuery
+phi/interactive.py  interactive input: type a query, or the Phi sections one by one
 phi/aggregates.py   aggregate names -> (grouping variable, function, column)
 phi/translator.py   conditions and expressions -> Python code (no eval of user text)
-phi/analyzer.py     MF vs EMF per variable, dependency levels, scan plan
+phi/analyzer.py     MF vs EMF per variable, dependency levels, scan plan, query type
 phi/codegen.py      writes the generated program
 phi/schema.py       columns and types of the sales table
 phi/errors.py       error type for invalid input
 sql.py              runs a standard SQL file for comparison
 compare.py          compares a generated program's result with its SQL version
 queries/            demo queries: qN.txt (Phi) and qN.sql (standard SQL)
-output/             generated programs for the demo queries
-tests/              unit tests (parser, aggregates, translator, analyzer, compare)
+queries/esql/       the same demo queries written in ESQL (qN_esql.txt)
+output/             generated programs (created by generator.py, not kept in git)
+tests/              unit tests (parser, esql, aggregates, translator, analyzer, compare, interactive)
 test_generator.py   end-to-end tests: every query runs and matches its SQL
 ```
 
@@ -202,3 +296,5 @@ test_generator.py   end-to-end tests: every query runs and matches its SQL
   A NULL inside a row condition (for example `1.quant > 5` on a NULL quant) is not fully
   supported. The provided data has no NULLs.
 - **Unsupported syntax:** `LIKE`, `CASE` and `count(*)` are not supported. Use `count(quant)` instead of `count(*)`.
+- **ESQL input:** only single-table ESQL over `sales` is read (no joins or sub-queries).
+  Standard SQL with joins and sub-queries is not converted.

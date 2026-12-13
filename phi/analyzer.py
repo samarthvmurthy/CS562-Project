@@ -130,3 +130,19 @@ def analyze(query):
     unused = [var for var in range(1, query.n + 1) if var not in needed]
     levels = build_levels(sorted(needed), dependencies)
     return ScanPlan(levels, lookup, dependencies, unused)
+
+
+def classify(query, plan):
+    """Describe the kind of query in one line, e.g. 'EMF query: 2 grouping variables, 1 scan after scan 0'."""
+    if query.n == 0:
+        kind = "plain group-by query (no grouping variables)"
+    elif any(plan.lookup[var] == LOOKUP_EMF for var in range(1, query.n + 1)):
+        emf_vars = [str(var) for var in range(1, query.n + 1) if plan.lookup[var] == LOOKUP_EMF]
+        # An EMF variable may use rows of other groups, not just its own.
+        which = (f"variable {emf_vars[0]} is EMF" if len(emf_vars) == 1
+                 else f"variables {', '.join(emf_vars)} are EMF")
+        kind = f"EMF query ({query.n} grouping variables; {which})"
+    else:
+        kind = f"MF query ({query.n} grouping variables, each within its own group)"
+    scans = len(plan.levels)
+    return f"{kind}, {scans} scan{'s' if scans != 1 else ''} after scan 0"

@@ -44,7 +44,7 @@ Tested with Python 3.15 and PostgreSQL 17 on macOS.
    psql -d cs562 -c "select count(*) from sales"      # should print 10000
    ```
 
-3. **Connection settings.** Copy `.env.example` to `.env` and fill in your values:
+3. **Connection settings.** Create a file named `.env` in the project folder with your values:
    ```
    DB_USER=your_user
    DB_PASSWORD=your_password

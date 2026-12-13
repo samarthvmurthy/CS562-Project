@@ -3,7 +3,7 @@
 /venv/
 /.venv/
 
-# Local database settings with the password (copy .env.example to .env)
+# Local database settings with the password (see "Setup" in readme.md)
 .env
 
 # Python and pytest caches

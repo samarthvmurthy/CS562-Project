@@ -1,4 +1,20 @@
-/env
-.pytest_cache
-__pycache__
+# Virtual environment (recreate with: python3 -m venv env && env/bin/pip install -r requirements.txt)
+/env/
+/venv/
+/.venv/
+
+# Local database settings with the password (copy .env.example to .env)
 .env
+
+# Python and pytest caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editor and OS files
+.DS_Store
+.vscode/
+.idea/
+
+# Course reference material and notes (kept locally, not in the repo)
+/docs/

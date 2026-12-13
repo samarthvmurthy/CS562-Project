@@ -1,0 +1,16 @@
+# Query 4: the example from the "Overall Logic" handout, in the handout's own format.
+#   select cust, count(ny.quant), sum(nj.quant), max(ct.quant)
+#   from sales group by cust; ny, nj, ct
+#   such that ny.state = 'NY', nj.state = 'NJ', ct.state = 'CT'
+# 1. S - projected columns / expressions
+cust, count_1_quant, sum_2_quant, max_3_quant
+# 2. n - number of grouping variables
+3
+# 3. V - grouping attributes
+cust
+# 4. F-VECT - vector of aggregate functions
+count_1_quant, sum_2_quant, max_3_quant
+# 5. PRED-LIST - list of predicates for grouping variables
+1.state = 'NY'; 2.state = 'NJ'; 3.state = 'CT'
+# 6. HAVING
+NONE

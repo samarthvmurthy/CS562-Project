@@ -1,0 +1,17 @@
+# Query 1 (11/27 milestone): plain group-by, n = 0, with WHERE.
+#   select cust, prod, avg(quant), max(quant) from sales where year=2016 group by cust, prod
+# (The spec uses year=2009; this table has years 2016 to 2020.)
+SELECT ATTRIBUTE(S):
+cust, prod, avg_quant, max_quant
+NUMBER OF GROUPING VARIABLES(n):
+0
+GROUPING ATTRIBUTES(V):
+cust, prod
+F-VECT([F]):
+avg_quant, max_quant
+SELECT CONDITION-VECT([σ]):
+NONE
+HAVING_CONDITION(G):
+NONE
+WHERE:
+year=2016

@@ -1,0 +1,17 @@
+# Query 9: min, max and count with date and day conditions.
+# For each product: min, max and count of quantities sold in the first quarter
+# of 2018, and the first and last date of a PA sale in the first week of a month
+# (over all years). HAVING keeps products with at least 50 first-quarter sales.
+SELECT ATTRIBUTE(S):
+prod, 1_min_quant, 1_max_quant, 1_count_quant, 2_min_date, 2_max_date, 2_count_quant
+NUMBER OF GROUPING VARIABLES(n):
+2
+GROUPING ATTRIBUTES(V):
+prod
+F-VECT([F]):
+1_min_quant, 1_max_quant, 1_count_quant, 2_min_date, 2_max_date, 2_count_quant
+SELECT CONDITION-VECT([σ]):
+1.date between '2018-01-01' and '2018-03-31'
+2.state = 'PA' and 2.day <= 7
+HAVING_CONDITION(G):
+1_count_quant >= 50

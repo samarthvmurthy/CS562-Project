@@ -1,0 +1,17 @@
+# Query 8: a predicate that uses a whole-group (F0) aggregate.
+# For each customer: the average quantity, and how many sales were above it.
+#   select cust, avg(quant), count(x.quant)
+#   from sales group by cust; x
+#   such that x.quant > avg(quant)
+SELECT ATTRIBUTE(S):
+cust, avg_quant, 1_count_quant
+NUMBER OF GROUPING VARIABLES(n):
+1
+GROUPING ATTRIBUTES(V):
+cust
+F-VECT([F]):
+avg_quant, 1_count_quant
+SELECT CONDITION-VECT([σ]):
+1.quant > avg_quant
+HAVING_CONDITION(G):
+NONE

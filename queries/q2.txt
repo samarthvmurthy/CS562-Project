@@ -1,0 +1,16 @@
+# Query 2 (12/4 milestone): one grouping variable, one scan after scan 0.
+# For each customer: overall average quantity, and the average and number of NY sales.
+#   select cust, avg(quant), avg(x.quant), count(x.quant)
+#   from sales group by cust; x such that x.state = 'NY'
+SELECT ATTRIBUTE(S):
+cust, avg_quant, 1_avg_quant, 1_count_quant
+NUMBER OF GROUPING VARIABLES(n):
+1
+GROUPING ATTRIBUTES(V):
+cust
+F-VECT([F]):
+avg_quant, 1_avg_quant, 1_count_quant
+SELECT CONDITION-VECT([σ]):
+1.state='NY'
+HAVING_CONDITION(G):
+NONE

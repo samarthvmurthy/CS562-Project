@@ -1,0 +1,22 @@
+# Query 7: EMF hierarchy. For each product and month of 2017: the month's total,
+# the product's total for the whole year, and the month's share of the year.
+# Variable 1 is the group itself (MF lookup); variable 2 spans all months (EMF).
+#   select prod, month, sum(x.quant), sum(y.quant), sum(x.quant) / sum(y.quant)
+#   from sales where year = 2017 group by prod, month; x, y
+#   such that x.prod = prod and x.month = month,
+#             y.prod = prod
+SELECT ATTRIBUTE(S):
+prod, month, 1_sum_quant, 2_sum_quant, 1_sum_quant / 2_sum_quant
+NUMBER OF GROUPING VARIABLES(n):
+2
+GROUPING ATTRIBUTES(V):
+prod, month
+F-VECT([F]):
+1_sum_quant, 2_sum_quant
+SELECT CONDITION-VECT([σ]):
+1.prod = prod and 1.month = month
+2.prod = prod
+HAVING_CONDITION(G):
+NONE
+WHERE:
+year = 2017

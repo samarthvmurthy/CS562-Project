@@ -1,0 +1,22 @@
+# Query 6: EMF trend. For each product and month of 2016: the average quantity
+# of that product in the months before and in the months after.
+# January has no "before" and December has no "after", so those are NULL.
+#   select prod, month, avg(x.quant), avg(y.quant)
+#   from sales where year = 2016 group by prod, month; x, y
+#   such that x.prod = prod and x.month < month,
+#             y.prod = prod and y.month > month
+SELECT ATTRIBUTE(S):
+prod, month, 1_avg_quant, 2_avg_quant
+NUMBER OF GROUPING VARIABLES(n):
+2
+GROUPING ATTRIBUTES(V):
+prod, month
+F-VECT([F]):
+1_avg_quant, 2_avg_quant
+SELECT CONDITION-VECT([σ]):
+1.prod = prod and 1.month < month
+2.prod = prod and 2.month > month
+HAVING_CONDITION(G):
+NONE
+WHERE:
+year = 2016

@@ -1,0 +1,18 @@
+# Query 10: grouping variables that are empty for some or all groups, so the
+# output has NULLs (and 0 for count). For each customer and product in 2019:
+# sales in NY of more than 990 (rare) and sales in TX (no such state in the data).
+SELECT ATTRIBUTE(S):
+cust, prod, 1_sum_quant, 1_max_quant, 1_count_quant, 2_avg_quant
+NUMBER OF GROUPING VARIABLES(n):
+2
+GROUPING ATTRIBUTES(V):
+cust, prod
+F-VECT([F]):
+1_sum_quant, 1_max_quant, 1_count_quant, 2_avg_quant
+SELECT CONDITION-VECT([σ]):
+1.state = 'NY' and 1.quant > 990
+2.state = 'TX'
+HAVING_CONDITION(G):
+NONE
+WHERE:
+year = 2019

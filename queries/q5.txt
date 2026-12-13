@@ -1,0 +1,19 @@
+# Query 5: dependent grouping variable (needs two scans after scan 0).
+# For each customer: average NY quantity, and how many NJ sales were above that average.
+#   select cust, avg(x.quant), count(y.quant)
+#   from sales group by cust; x, y
+#   such that x.cust = cust and x.state = 'NY',
+#             y.cust = cust and y.state = 'NJ' and y.quant > avg(x.quant)
+SELECT ATTRIBUTE(S):
+cust, 1_avg_quant, 2_count_quant
+NUMBER OF GROUPING VARIABLES(n):
+2
+GROUPING ATTRIBUTES(V):
+cust
+F-VECT([F]):
+1_avg_quant, 2_count_quant
+SELECT CONDITION-VECT([σ]):
+1.cust = cust and 1.state = 'NY'
+2.cust = cust and 2.state = 'NJ' and 2.quant > avg_1_quant
+HAVING_CONDITION(G):
+NONE

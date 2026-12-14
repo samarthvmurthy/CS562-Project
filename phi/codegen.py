@@ -12,6 +12,27 @@ The generated program:
   - then runs one scan per level of the scan plan to compute the
     aggregates of the grouping variables;
   - applies HAVING, projects onto S and prints a table.
+
+Map of this file:
+    1. Fixed code           AGGREGATE_HELPERS, CONNECT_AND_PRINT: copied as text
+                            into every generated program
+    2. CodeWriter           collects the program's lines and handles indentation
+    3. Aggregate code       the fields and update lines of one aggregate
+                            (avg is kept as a running sum and count)
+    4. ProgramGenerator     one write_...() method per part of the program:
+                              write_header            docstring, operands, scan plan, imports
+                              write_fixed_helpers     Part 1  helper functions
+                              write_scan_rows         Part 2  SELECT * FROM sales + WHERE
+                              write_group_functions   Part 3  group_key(), new_entry()
+                              write_scan_0            Part 4  groups and F0 aggregates
+                              write_scan              Part 5  one scan_N() per level
+                              write_having            Part 6  apply_having()
+                              write_project           Part 7  project()
+                              write_main              Part 8  run_query(), main()
+                            A plain select (no grouping) has only four parts:
+                              helpers, scan_rows(), write_select_rows (Part 3,
+                              select_rows()) and run_query(), main() (Part 4)
+    5. generate_program()   entry point: builds the text and checks it compiles
 """
 
 from contextlib import contextmanager
@@ -19,6 +40,13 @@ from contextlib import contextmanager
 from phi.analyzer import LOOKUP_EMF, LOOKUP_MF
 from phi.errors import PhiError
 from phi.translator import RUNTIME_HELPERS, ExprContext, translate, translate_condition
+
+# Source name used when the query was typed in and not saved to a file.
+INTERACTIVE_SOURCE = "interactive input"
+
+# ---------------------------------------------------------------------------
+# 1. Fixed code copied into every generated program
+# ---------------------------------------------------------------------------
 
 # Helper functions for updating aggregates, copied into every generated program.
 # They ignore NULL values like SQL aggregates do.
@@ -84,6 +112,10 @@ def print_output(rows):
 '''
 
 
+# ---------------------------------------------------------------------------
+# 2. CodeWriter
+# ---------------------------------------------------------------------------
+
 class CodeWriter:
     """Collects lines of generated code and keeps track of indentation."""
 
@@ -98,9 +130,17 @@ class CodeWriter:
         """Add one line at the current indentation (blank lines stay empty)."""
         self.lines.append(self.INDENT * self.level + text if text else "")
 
-    def comment(self, text):
-        """Add a # comment line at the current indentation."""
-        self.line(f"# {text}")
+    def comment(self, text=""):
+        """Add a # comment line at the current indentation (just "#" if `text` is empty)."""
+        self.line(f"# {text}" if text else "#")
+
+    def banner(self, title):
+        """Add a boxed title that starts a new part of the program."""
+        rule = "# " + "=" * 75
+        self.line()
+        self.line(rule)
+        self.line(f"# {title}")
+        self.line(rule)
 
     def raw(self, block):
         """Add a block of fixed code (already indented) as is."""
@@ -125,6 +165,10 @@ class CodeWriter:
         """Return the whole program as one string."""
         return "\n".join(self.lines) + "\n"
 
+
+# ---------------------------------------------------------------------------
+# 3. Code for one aggregate
+# ---------------------------------------------------------------------------
 
 def one_line(text):
     """Squash user text onto one line so it is safe inside a # comment."""
@@ -165,8 +209,16 @@ def update_lines(aggregate):
             f"entry['{count_field}'] = count_value(entry['{count_field}'], {value})"]
 
 
+# ---------------------------------------------------------------------------
+# 4. ProgramGenerator: writes the program part by part
+# ---------------------------------------------------------------------------
+
 class ProgramGenerator:
-    """Builds the text of the generated program for one query and its scan plan."""
+    """Builds the text of the generated program for one query and its scan plan.
+
+    generate() calls the write_...() methods in the order the parts appear
+    in the program; each method writes one part.
+    """
 
     def __init__(self, query, plan, source_name):
         """Keep the parsed query, its scan plan and the input file name (for comments)."""
@@ -193,9 +245,13 @@ class ProgramGenerator:
         predicate = self.query.predicates.get(var)
         return one_line(predicate.text) if predicate else "no predicate: every row of the group"
 
+    def select_context(self):
+        """Context of the S items: a plain select reads `row`, a grouping query reads `entry`."""
+        return ExprContext("row" if self.query.plain else "select", self.query.group_attrs)
+
     def column_alignment(self):
         """Return 'right' for each number column of S and 'left' for text and date columns."""
-        context = ExprContext("select", self.query.group_attrs)
+        context = self.select_context()
         return ["right" if translate(item.expression, context).type == "num" else "left"
                 for item in self.query.select]
 
@@ -228,11 +284,16 @@ class ProgramGenerator:
         w.line('"""')
         w.line("CS 562 Project: MF/EMF Query Processing Engine")
         w.line("Authors: Samarth Venkatesh Murthy (CWID: 20038506)")
-        where_from = ("the query typed in interactively" if self.source_name == "interactive input"
+        where_from = ("the query typed in interactively" if self.source_name == INTERACTIVE_SOURCE
                       else f"the query in {self.source_name}")
-        w.line(f"Purpose: Evaluate {where_from} with the mf-structure")
-        w.line("         scan algorithm. Only SELECT * FROM sales is sent to PostgreSQL;")
-        w.line("         all filtering and aggregation happens in Python.")
+        if query.plain:
+            w.line(f"Purpose: Evaluate {where_from}, a plain select")
+            w.line("         (no grouping), with one scan of sales. Only SELECT * FROM sales")
+            w.line("         is sent to PostgreSQL; WHERE and the projection happen in Python.")
+        else:
+            w.line(f"Purpose: Evaluate {where_from} with the mf-structure")
+            w.line("         scan algorithm. Only SELECT * FROM sales is sent to PostgreSQL;")
+            w.line("         all filtering and aggregation happens in Python.")
         w.line()
         w.line("THIS FILE WAS GENERATED BY generator.py. DO NOT EDIT IT BY HAND.")
         w.line('"""')
@@ -240,16 +301,18 @@ class ProgramGenerator:
         w.comment("Phi operands of the query:")
         w.comment(f"  S (select)          : {one_line(', '.join(item.text for item in query.select))}")
         w.comment(f"  n (grouping vars)   : {query.n}")
-        w.comment(f"  V (grouping attrs)  : {', '.join(query.group_attrs) or '(none: one group)'}")
+        no_groups = "(none: plain select, no grouping)" if query.plain else "(none: one group)"
+        w.comment(f"  V (grouping attrs)  : {', '.join(query.group_attrs) or no_groups}")
         w.comment(f"  F (aggregates)      : {', '.join(a.key for a in query.aggregates) or '(none)'}")
         for var in range(1, query.n + 1):
             w.comment(f"  sigma {var:<14}: {self.predicate_text(var)}")
         w.comment(f"  G (having)          : {one_line(query.having.text) if query.having else 'NONE'}")
         w.comment(f"  WHERE               : {one_line(query.where.text) if query.where else 'NONE'}")
-        w.comment("")
-        w.comment("Scan plan:")
-        for text in self.plan.describe():
-            w.comment(f"  {text}")
+        w.comment()
+        if query.plain:
+            self.write_plain_overview()
+        else:
+            self.write_grouping_overview()
         w.line()
         w.line("import datetime")
         w.line("import os")
@@ -267,25 +330,62 @@ class ProgramGenerator:
         w.line(f"OUTPUT_ALIGN = {self.column_alignment()!r}")
         w.line()
 
-    def write_fixed_helpers(self):
-        """Copy the fixed helper functions into the program."""
+    def write_plain_overview(self):
+        """Header comments of a plain select: its one scan and its four parts."""
         w = self.writer
+        w.comment("Scan plan:")
+        w.comment("  one scan: apply WHERE and output the S columns of every row that passes")
+        w.comment("  (no grouping, so there is no mf-structure)")
+        w.comment()
+        w.comment("How this program works (run_query() in Part 4 runs the steps in order):")
+        w.comment("  Part 1  helper functions: NULL-safe logic, DB, printing")
+        w.comment("  Part 2  scan_rows()     the only SQL query, SELECT * FROM sales, plus WHERE")
+        w.comment("  Part 3  select_rows()   build one output row per sales row, in the order of S")
+        w.comment("  Part 4  run_query(), main()   run everything and print the table")
+
+    def write_grouping_overview(self):
+        """Header comments of a grouping (MF/EMF) query: the scan plan and the eight parts."""
+        w = self.writer
+        w.comment("Scan plan:")
+        for text in self.plan.describe():
+            w.comment(f"  {text}")
+        w.comment()
+        w.comment("How this program works (run_query() in Part 8 runs the steps in order):")
+        w.comment("  Part 1  helper functions: NULL-safe logic, aggregate updates, DB, printing")
+        w.comment("  Part 2  scan_rows()     the only SQL query, SELECT * FROM sales, plus WHERE")
+        w.comment("  Part 3  group_key(), new_entry()   the key and the fields of the mf-structure")
+        w.comment("  Part 4  scan_0()        create one entry per group, compute F0 aggregates")
+        scans = len(self.plan.levels)
+        if scans:
+            names = ", ".join(f"scan_{number}()" for number in range(1, scans + 1))
+            w.comment(f"  Part 5  {names}   compute the aggregates of the grouping variables")
+        else:
+            w.comment("  Part 5  (no scans needed: there are no grouping variable aggregates)")
+        w.comment("  Part 6  apply_having()  keep the groups that satisfy HAVING")
+        w.comment("  Part 7  project()       build the output rows in the order of S")
+        w.comment("  Part 8  run_query(), main()   run everything and print the table")
+
+    def write_fixed_helpers(self):
+        """Part 1: copy the fixed helper functions into the program."""
+        w = self.writer
+        w.banner("Part 1a. Helpers for NULL-safe conditions (SQL three-valued logic)")
         w.line()
-        w.comment("----- Helpers for NULL-safe conditions (SQL three-valued logic) -----")
         w.raw(RUNTIME_HELPERS)
         w.line()
+        if not self.query.plain:  # a plain select computes no aggregates
+            w.banner("Part 1b. Helpers for updating aggregates (NULL values are skipped)")
+            w.line()
+            w.raw(AGGREGATE_HELPERS)
+            w.line()
+        w.banner(f"Part 1{'b' if self.query.plain else 'c'}. Database connection and output")
         w.line()
-        w.comment("----- Helpers for updating aggregates -----")
-        w.raw(AGGREGATE_HELPERS)
-        w.line()
-        w.line()
-        w.comment("----- Database connection and output -----")
         w.raw(CONNECT_AND_PRINT)
         w.line()
 
     def write_scan_rows(self):
-        """scan_rows(): the only database access, plus the WHERE filter."""
+        """Part 2: scan_rows(), the only database access, plus the WHERE filter."""
         w = self.writer
+        w.banner("Part 2. Reading the rows of sales (the only SQL query) and applying WHERE")
         w.line()
         with w.block("def scan_rows(connection):"):
             w.docstring("Read every row of sales with a cursor and yield the rows that pass WHERE.")
@@ -303,12 +403,14 @@ class ProgramGenerator:
         w.line()
 
     def write_group_functions(self):
-        """group_key() and new_entry(): the shape of the mf-structure."""
+        """Part 3: group_key() and new_entry(), the shape of the mf-structure."""
         w = self.writer
         attrs = self.query.group_attrs
+        w.banner("Part 3. The mf-structure: a dict from group key to entry (a dict of fields)")
         w.line()
         with w.block("def group_key(row):"):
             w.docstring("Return the values of the grouping attributes of a row; this is the mf-structure key.")
+            # A tuple of the grouping attribute values; ("Bloom",) needs its trailing comma.
             key_items = "".join(f"row['{attr}'], " for attr in attrs)
             w.line(f"return ({key_items.rstrip(', ')}{',' if len(attrs) == 1 else ''})")
         w.line()
@@ -336,8 +438,9 @@ class ProgramGenerator:
         w.line()
 
     def write_scan_0(self):
-        """scan_0(): build the groups and compute F0 aggregates."""
+        """Part 4: scan_0(), build the groups and compute F0 aggregates."""
         w = self.writer
+        w.banner("Part 4. Scan 0: find the groups")
         w.line()
         with w.block("def scan_0(connection):"):
             w.docstring("Scan 0: create one entry per group and compute the whole-group (F0) aggregates.")
@@ -386,9 +489,11 @@ class ProgramGenerator:
         names = ", ".join(str(var) for var in variables)
         mf_vars = [var for var in variables if self.plan.lookup[var] == LOOKUP_MF]
         emf_vars = [var for var in variables if self.plan.lookup[var] == LOOKUP_EMF]
+        variable_words = f"grouping variable{'s' if len(variables) > 1 else ''} {names}"
+        w.banner(f"Part 5. Scan {number}: aggregates of {variable_words}")
         w.line()
         with w.block(f"def scan_{number}(connection, mf_structure):"):
-            w.docstring(f"Scan {number}: compute the aggregates of grouping variable(s) {names}.")
+            w.docstring(f"Scan {number}: compute the aggregates of {variable_words}.")
             with w.block("for row in scan_rows(connection):"):
                 if mf_vars:
                     w.comment("the row's own group (used by the MF variables)")
@@ -400,8 +505,9 @@ class ProgramGenerator:
         w.line()
 
     def write_having(self):
-        """apply_having(): keep the groups that satisfy G."""
+        """Part 6: apply_having(), keep the groups that satisfy G."""
         w = self.writer
+        w.banner("Part 6. HAVING")
         w.line()
         with w.block("def apply_having(mf_structure):"):
             w.docstring("Return the entries that satisfy HAVING (unknown counts as false).")
@@ -416,8 +522,9 @@ class ProgramGenerator:
         w.line()
 
     def write_project(self):
-        """project(): turn entries into output rows in the order of S."""
+        """Part 7: project(), turn entries into output rows in the order of S."""
         w = self.writer
+        w.banner("Part 7. Projection onto S")
         w.line()
         with w.block("def project(entries):"):
             w.docstring("Build one output row per entry with the values of S, sorted by the grouping attributes.")
@@ -429,25 +536,45 @@ class ProgramGenerator:
             with w.block("for entry in entries:"):
                 with w.block("rows.append(["):
                     for item in self.query.select:
-                        code = translate(item.expression,
-                                         ExprContext("select", self.query.group_attrs)).code
+                        code = translate(item.expression, self.select_context()).code
+                        w.line(f"{code},  # {one_line(item.text)}")
+                w.line("])")
+            w.line("return rows")
+        w.line()
+
+    def write_select_rows(self):
+        """Part 3 of a plain select: select_rows(), one output row per sales row that passes WHERE."""
+        w = self.writer
+        w.banner("Part 3. Projection onto S (plain select: one output row per sales row)")
+        w.line()
+        with w.block("def select_rows(connection):"):
+            w.docstring("Build one output row with the values of S for every row that passes WHERE.")
+            w.line("rows = []")
+            with w.block("for row in scan_rows(connection):"):
+                with w.block("rows.append(["):
+                    for item in self.query.select:
+                        code = translate(item.expression, self.select_context()).code
                         w.line(f"{code},  # {one_line(item.text)}")
                 w.line("])")
             w.line("return rows")
         w.line()
 
     def write_main(self):
-        """run_query() and main(): run all scans in order and print the result."""
+        """Last part: run_query() and main(), run all scans in order and print the result."""
         w = self.writer
+        w.banner(f"Part {4 if self.query.plain else 8}. Running the query")
         w.line()
         with w.block("def run_query():"):
             w.docstring("Run the whole query and return the output rows (used by main and by compare.py).")
             w.line("connection = connect()")
             with w.block("try:"):
-                w.line("mf_structure = scan_0(connection)")
-                for number, variables in enumerate(self.plan.levels, start=1):
-                    w.line(f"scan_{number}(connection, mf_structure)")
-                w.line("return project(apply_having(mf_structure))")
+                if self.query.plain:
+                    w.line("return select_rows(connection)")
+                else:
+                    w.line("mf_structure = scan_0(connection)")
+                    for number, variables in enumerate(self.plan.levels, start=1):
+                        w.line(f"scan_{number}(connection, mf_structure)")
+                    w.line("return project(apply_having(mf_structure))")
             with w.block("finally:"):
                 w.line("connection.close()")
         w.line()
@@ -470,6 +597,10 @@ class ProgramGenerator:
         self.write_header()
         self.write_fixed_helpers()
         self.write_scan_rows()
+        if self.query.plain:
+            self.write_select_rows()
+            self.write_main()
+            return self.writer.text()
         self.write_group_functions()
         self.write_scan_0()
         for number, variables in enumerate(self.plan.levels, start=1):
@@ -480,7 +611,11 @@ class ProgramGenerator:
         return self.writer.text()
 
 
-def generate_program(query, plan, source_name="interactive input"):
+# ---------------------------------------------------------------------------
+# 5. Entry point
+# ---------------------------------------------------------------------------
+
+def generate_program(query, plan, source_name=INTERACTIVE_SOURCE):
     """Return the source code of the program that evaluates `query` with `plan`.
 
     The code is compiled once here so a bug in the generator is caught

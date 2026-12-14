@@ -4,6 +4,14 @@ Authors: Samarth Venkatesh Murthy (CWID: 20038506)
 File: phi/aggregates.py
 Purpose: Parse aggregate names such as 1_sum_quant, sum_1_quant or avg_quant
          into one normalized form: (grouping variable number, function, column).
+
+Map of this file:
+    1. Accepted names     AGGREGATE_FUNCTIONS and the three naming-style regexes
+    2. Aggregate          the normalized form, with .key / .result_type / .nullable
+    3. Reading names      make_aggregate() checks the parts, parse_aggregate() reads a name
+
+Example: "1_sum_quant", "sum_1_quant" and sum(1.quant) all become
+Aggregate(var=1, func="sum", column="quant"), whose key is "1_sum_quant".
 """
 
 import re
@@ -11,6 +19,10 @@ from dataclasses import dataclass
 
 from phi.errors import PhiError
 from phi.schema import SALES_COLUMNS, TYPE_NAMES, column_list
+
+# ---------------------------------------------------------------------------
+# 1. Accepted names
+# ---------------------------------------------------------------------------
 
 # The aggregate functions the engine can compute in Python.
 AGGREGATE_FUNCTIONS = ("sum", "count", "avg", "min", "max")
@@ -27,7 +39,11 @@ HANDOUT_STYLE = re.compile(r"^([a-z]+)_(\d+)_([a-z][a-z0-9_]*)$")
 WHOLE_GROUP_STYLE = re.compile(r"^([a-z]+)_([a-z][a-z0-9_]*)$")
 
 
-@dataclass(frozen=True)
+# ---------------------------------------------------------------------------
+# 2. The normalized form of an aggregate
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)  # frozen: can be compared with == and used in sets
 class Aggregate:
     """One aggregate of the F-VECT, e.g. Aggregate(1, "sum", "quant") for 1_sum_quant.
 
@@ -55,6 +71,10 @@ class Aggregate:
         """True if the value can be NULL (no rows matched). Only count is never NULL (it is 0)."""
         return self.func != "count"
 
+
+# ---------------------------------------------------------------------------
+# 3. Reading and checking aggregate names
+# ---------------------------------------------------------------------------
 
 def make_aggregate(var, func, column, n=None, original=None):
     """Build and validate an Aggregate from its three parts.

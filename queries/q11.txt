@@ -1,0 +1,17 @@
+# Query 11: plain select (n = 0, no grouping attributes, no aggregates in S).
+# Every NY sale of 2016, all columns; no grouping, so no mf-structure.
+#   select * from sales where state = 'NY' and year = 2016
+SELECT ATTRIBUTE(S):
+*
+NUMBER OF GROUPING VARIABLES(n):
+0
+GROUPING ATTRIBUTES(V):
+NONE
+F-VECT([F]):
+NONE
+SELECT CONDITION-VECT([σ]):
+NONE
+HAVING_CONDITION(G):
+NONE
+WHERE:
+state = 'NY' and year = 2016

@@ -13,7 +13,7 @@ from phi.esql import looks_like_esql, parse_any_text, parse_esql, split_top_leve
 from phi.parser import parse_file
 
 
-@pytest.mark.parametrize("number", range(1, 11))
+@pytest.mark.parametrize("number", range(1, 12))
 def test_esql_versions_match_phi_files(number):
     """queries/esql/qN_esql.txt gives the same operands as queries/qN.txt."""
     esql = parse_esql(open(f"queries/esql/q{number}_esql.txt").read()).query
@@ -75,7 +75,9 @@ def test_format_detection():
 @pytest.mark.parametrize("text, message", [
     ("cust from sales group by cust", "must start with SELECT"),
     ("select cust from orders group by cust", "must be the sales table"),
-    ("select cust from sales", "no GROUP BY"),
+    ("select cust, sum(quant) from sales", "MF/EMF queries are grouping queries"),
+    ("select * from sales group by cust", "only allowed in a plain select"),
+    ("select * from sales having count(quant) > 1", "no groups to filter"),
     ("select cust from sales group by cust having count(quant) > 1 where year = 2016",
      "wrong place"),
     ("select cust, sum(w.quant) from sales group by cust; x such that x.state='NY'",
@@ -104,3 +106,11 @@ def test_errors_name_the_variable_numbers():
     with pytest.raises(PhiError, match="x = 1, y = 2"):
         parse_esql("select cust, sum(x.quant) from sales group by cust; x, y "
                    "such that x.state = 5, y.state = 'NJ'")
+
+
+def test_plain_select_without_group_by():
+    """No GROUP BY and no aggregates is a plain select; * headers are the column names."""
+    result = parse_esql("select *, quant * 2 from sales where state = 'NY';")
+    assert result.query.plain
+    assert [item.text for item in result.query.select] == [
+        "cust", "prod", "day", "month", "year", "state", "quant", "date", "quant * 2"]

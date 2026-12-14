@@ -16,12 +16,29 @@ Purpose: Read a query written in ESQL (the extended SQL of MF/EMF queries)
          How the operands are found:
            S      = the select list (its text is kept for the column headers)
            V      = the attributes before ';' or ':' in the group by
+                    (GROUP BY may be left out: then V is empty and n = 0)
            n      = the number of grouping variables after ';' or ':'
                     (they are numbered 1, 2, 3, ... in that order)
            sigma  = the such that conditions, one per grouping variable
            G      = the having condition
            F      = every aggregate used in select, such that and having
            WHERE  = the where condition
+
+         The grouping variable names are renamed to numbers (x.state ->
+         1.state), so after this file the query is handled exactly like
+         Phi input by phi/parser.py.
+
+Map of this file:
+    1. Clause patterns       CLAUSES, EsqlResult (the result object)
+    2. Text helpers          mask_quotes(), strip_comments(), looks_like_esql()
+    3. Clauses               split_clauses(): query -> {clause keyword: text};
+                             read_group_by(): attributes and variable names
+    4. Grouping variables    rename_variables() x.col -> 1.col;
+                             variables_used() which variables a condition uses
+    5. SUCH THAT             split_top_level_and(), read_such_that():
+                             one predicate per grouping variable
+    6. Entry points          parse_esql(); parse_any_text() / parse_any_file()
+                             detect ESQL or Phi and call the right reader
 """
 
 import re
@@ -29,9 +46,13 @@ from dataclasses import dataclass
 
 from phi.aggregates import AGGREGATE_FUNCTIONS
 from phi.errors import PhiError
-from phi.parser import build_query, clean_text, parse_text, split_list
+from phi.parser import ALL_COLUMNS, build_query, clean_text, parse_text, split_list
 from phi.schema import SALES_COLUMNS
 from phi.translator import KEYWORDS
+
+# ---------------------------------------------------------------------------
+# 1. Clause patterns and the result object
+# ---------------------------------------------------------------------------
 
 # Clause keywords, in the order they must appear.
 CLAUSES = ["select", "from", "where", "group by", "such that", "having"]
@@ -54,6 +75,10 @@ class EsqlResult:
     sections: dict
     variable_names: list
 
+
+# ---------------------------------------------------------------------------
+# 2. Text helpers
+# ---------------------------------------------------------------------------
 
 def mask_quotes(text):
     """Return `text` with everything inside quotes replaced by spaces (same length).
@@ -91,8 +116,13 @@ def looks_like_esql(text):
             and not re.match(r"select\s+(attribute|condition)", first_line, re.IGNORECASE))
 
 
+# ---------------------------------------------------------------------------
+# 3. Splitting the query into clauses
+# ---------------------------------------------------------------------------
+
 def split_clauses(text):
     """Split the query into {clause keyword: text}. Raises PhiError on a missing or misplaced clause."""
+    # Find every clause keyword (outside quotes) with its position.
     masked = mask_quotes(text)
     found = []
     for match in CLAUSE_PATTERN.finditer(masked):
@@ -101,6 +131,7 @@ def split_clauses(text):
 
     if not found or found[0][0] != "select" or masked[:found[0][1]].strip():
         raise PhiError("A query must start with SELECT.")
+    # Each clause's text runs from the end of its keyword to the next keyword.
     clauses = {}
     last_position = -1
     for index, (keyword, start, end) in enumerate(found):
@@ -114,9 +145,8 @@ def split_clauses(text):
         clause_end = found[index + 1][1] if index + 1 < len(found) else len(text)
         clauses[keyword] = text[end:clause_end].strip()
 
-    for keyword in ("from", "group by"):
-        if keyword not in clauses:
-            raise PhiError(f"The query has no {keyword.upper()} clause.")
+    if "from" not in clauses:
+        raise PhiError("The query has no FROM clause.")
     if clauses["from"].lower() != "sales":
         raise PhiError(f"FROM must be the sales table, not '{clauses['from']}'.")
     return clauses
@@ -125,12 +155,13 @@ def split_clauses(text):
 def read_group_by(text):
     """Split 'cust, prod; x, y' (or ':') into (grouping attributes text, list of variable names)."""
     masked = mask_quotes(text)
-    separator = re.search(r"[;:]", masked)
+    separator = re.search(r"[;:]", masked)  # "group by cust; x, y" or "group by cust: x, y"
     if not separator:
         return text.strip(), []  # no grouping variables: a plain group-by (n = 0)
     attributes = text[:separator.start()].strip()
     names = [name.strip() for name in text[separator.end():].split(",") if name.strip()]
 
+    # Check each variable name.
     seen = set()
     for name in names:
         lower = name.lower()
@@ -144,6 +175,10 @@ def read_group_by(text):
         seen.add(lower)
     return attributes, names
 
+
+# ---------------------------------------------------------------------------
+# 4. Grouping variable names
+# ---------------------------------------------------------------------------
 
 def rename_variables(text, numbers):
     """Replace x.col with 1.col (using `numbers`, name -> number). Raises PhiError on an unknown name."""
@@ -181,6 +216,10 @@ def variables_used(text, numbers):
             if match.group(1).lower() in numbers
             and not is_aggregate_argument(masked, match.start())}
 
+
+# ---------------------------------------------------------------------------
+# 5. The SUCH THAT clause
+# ---------------------------------------------------------------------------
 
 def split_top_level_and(text):
     """Split a condition on its top-level ANDs; return (pieces, has_top_level_or).
@@ -241,6 +280,10 @@ def read_such_that(text, numbers):
     return {var: " and ".join(parts) for var, parts in parts_by_var.items()}
 
 
+# ---------------------------------------------------------------------------
+# 6. Entry points
+# ---------------------------------------------------------------------------
+
 def variable_help(names):
     """A note such as '(grouping variables: x = 1, y = 2)' to add to error messages."""
     if not names:
@@ -255,7 +298,9 @@ def parse_esql(text):
     if not body:
         raise PhiError("The query is empty.")
     clauses = split_clauses(body)
-    attributes, names = read_group_by(clauses["group by"])
+    # No GROUP BY: no grouping attributes and no grouping variables (a plain
+    # select if S has no aggregates, otherwise one group over all rows).
+    attributes, names = read_group_by(clauses.get("group by", ""))
     numbers = {name.lower(): number for number, name in enumerate(names, start=1)}
 
     if "such that" in clauses and not names:
@@ -279,7 +324,11 @@ def parse_esql(text):
         raise PhiError(f"{error}{variable_help(names)}") from None
 
     # Use the select items as typed (e.g. "sum(x.quant)") for the output headers.
-    for item, typed in zip(query.select, split_list(clauses["select"])):
+    # A * stands for every column, so it is expanded the same way the parser does.
+    typed_items = []
+    for typed in split_list(clauses["select"]):
+        typed_items += list(SALES_COLUMNS) if typed == ALL_COLUMNS else [typed]
+    for item, typed in zip(query.select, typed_items):
         item.text = typed
     query.warnings = [warning for warning in query.warnings
                       if ADDED_AGGREGATE_WARNING not in warning]

@@ -1,0 +1,4 @@
+-- Query 11 as ESQL: plain select (no GROUP BY, no aggregates).
+select *
+from sales
+where state = 'NY' and year = 2016;

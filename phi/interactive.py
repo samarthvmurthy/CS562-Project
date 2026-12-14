@@ -9,12 +9,22 @@ Purpose: Read a query interactively. The user first chooses how to enter it:
          Every answer is checked with the same code that reads query files;
          on a mistake only that part is asked again. The input can then be
          saved as a query file.
+
+Map of this file:
+    1. InteractiveReader      asks the questions; ask_until_valid() repeats a
+                              question until the answer passes its check
+         choose_format()        1 = ESQL query, 2 = Phi operands
+         read_esql()            reads a typed ESQL query
+         read_sections()        reads the Phi operands one section at a time
+    2. Entry points           format_query_text() writes sections as a query file;
+                              read_query_interactively() runs the whole dialog
 """
 
 from phi.errors import PhiError
 from phi.esql import parse_esql
-from phi.parser import (SECTION_TITLES, build_query, clean_text, is_empty, parse_condition,
-                        parse_f_vect, parse_group_attrs, parse_n, parse_select, split_list)
+from phi.parser import (ALL_COLUMNS, SECTION_ORDER, SECTION_TITLES, build_query, clean_text,
+                        is_empty, parse_condition, parse_f_vect, parse_group_attrs, parse_n,
+                        parse_select, split_list)
 from phi.translator import ExprContext, parse_expression, translate_condition, variables_in
 
 # Example answer shown with each prompt (from the spec example).
@@ -31,6 +41,10 @@ EXAMPLES = {
 class InputCancelled(Exception):
     """Raised when the user ends the input (Ctrl-D or Ctrl-C)."""
 
+
+# ---------------------------------------------------------------------------
+# 1. The question-and-answer dialog
+# ---------------------------------------------------------------------------
 
 class InteractiveReader:
     """Asks for each section and checks it. `ask` and `say` can be replaced in tests."""
@@ -72,7 +86,8 @@ class InteractiveReader:
         if not items:
             raise PhiError("SELECT ATTRIBUTE(S) is empty. List at least one attribute or aggregate.")
         for item in items:
-            parse_expression(item)
+            if item != ALL_COLUMNS:  # * is checked once n and V are known
+                parse_expression(item)
 
     @staticmethod
     def check_predicate(text, var, n, group_attrs):
@@ -177,10 +192,14 @@ class InteractiveReader:
         return sections
 
 
+# ---------------------------------------------------------------------------
+# 2. Entry points
+# ---------------------------------------------------------------------------
+
 def format_query_text(sections):
     """Write the sections in the spec's file format, so they can be saved and read back later."""
     lines = []
-    for key in ("S", "n", "V", "F", "SIGMA", "G", "WHERE"):
+    for key in SECTION_ORDER:
         lines.append(f"{SECTION_TITLES[key]}:")
         content = sections.get(key, "")
         lines.append(content if not is_empty(content) else "NONE")

@@ -132,3 +132,12 @@ def test_typed_esql_query_ended_by_empty_line():
     ask, say, _ = scripted(answers)
     query, _, esql_result = read_query_interactively(ask, say)
     assert query.n == 0 and esql_result.variable_names == []
+
+
+def test_plain_select_typed_in():
+    """The Phi sections of a plain select, typed one by one: * is accepted once n and V are known."""
+    answers = ["2", "*", "0", "NONE", "NONE", "NONE", "state = 'NY' and year = 2016"]
+    ask, say, _ = scripted(answers)
+    query, file_text, _ = read_query_interactively(ask, say)
+    assert query.plain and len(query.select) == 8
+    assert parse_text(file_text).plain  # the saved file reads back the same way

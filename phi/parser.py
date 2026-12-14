@@ -27,18 +27,35 @@ Accepted input (the spec format; section headers end with a colon):
 
 The handout format (headers written as comments such as "# 1. S - ...",
 predicates separated by ";") is accepted too.
+
+Plain select: with n = 0, no grouping attributes (V empty) and no aggregates
+in S, the query is a plain select. It outputs the S columns of every sales
+row that passes WHERE, with no grouping; S may then use * for all columns.
+
+Map of this file:
+    1. Section headers     the names and header patterns of the seven sections
+    2. Result objects      SelectItem, PhiQuery (what the rest of the engine uses)
+    3. Splitting           split_sections(): input text -> {section key: text}
+    4. Reading sections    parse_n, parse_group_attrs, parse_f_vect, parse_select
+                           (also decides if the query is a plain select),
+                           parse_predicates, parse_condition (HAVING and WHERE)
+    5. Building the query  build_query() runs every reader of part 4 in turn;
+                           parse_text() / parse_file() are the entry points
 """
 
 import re
 from dataclasses import dataclass, field
 
-from phi.aggregates import Aggregate
 from phi.errors import PhiError
 from phi.schema import SALES_COLUMNS, column_list
 from phi.translator import (AggregateRef, ExprContext, Expression, aggregates_in,
                             parse_expression, translate, translate_condition, variables_in)
 
-# Section keys, in the order they are asked for in interactive mode.
+# ---------------------------------------------------------------------------
+# 1. Section headers
+# ---------------------------------------------------------------------------
+
+# Section keys, in the order of the spec (and of interactive mode).
 SECTION_ORDER = ["S", "n", "V", "F", "SIGMA", "G", "WHERE"]
 
 # Header text shown to the user for each section.
@@ -67,6 +84,7 @@ HEADER_PATTERNS = [
 ]
 
 # Extra short headers allowed only in comment lines, as in the handout ("# 1. S - ...").
+# These are matched with exact case, so "# 1. s" is not a header.
 COMMENT_HEADER_PATTERNS = [
     ("S", r"S\b"),
     ("n", r"n\b"),
@@ -81,9 +99,16 @@ CHARACTER_FIXES = {
     "\u00a0": " ",                   # non-breaking space
 }
 
+# In S, this means every column of sales (plain selects only).
+ALL_COLUMNS = "*"
+
 # Words that mean "this section is empty".
 EMPTY_WORDS = {"", "none", "null", "-", "n/a"}
 
+
+# ---------------------------------------------------------------------------
+# 2. Result objects
+# ---------------------------------------------------------------------------
 
 @dataclass
 class SelectItem:
@@ -104,11 +129,12 @@ class PhiQuery:
     predicates: dict             # grouping variable number -> Expression (operand σ)
     having: object = None        # Expression or None (operand G)
     where: object = None         # Expression or None
+    plain: bool = False          # True for a plain select: no grouping, one output row per row
     warnings: list = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
-# Splitting the input into sections
+# 3. Splitting the input into sections
 # ---------------------------------------------------------------------------
 
 def clean_text(text):
@@ -137,15 +163,18 @@ def match_header(line):
     if numbering:
         body = body[numbering.end():]
 
-    patterns = HEADER_PATTERNS + (COMMENT_HEADER_PATTERNS if is_comment else [])
-    for key, pattern in patterns:
-        flags = 0 if pattern in ("S\\b", "n\\b", "V\\b") else re.IGNORECASE
+    # (key, pattern, regex flags): long names ignore case, short names do not.
+    patterns = [(key, pattern, re.IGNORECASE) for key, pattern in HEADER_PATTERNS]
+    if is_comment:
+        patterns += [(key, pattern, 0) for key, pattern in COMMENT_HEADER_PATTERNS]
+    for key, pattern, flags in patterns:
         if not re.match(pattern, body, flags):
             continue
         if is_comment:
             return key, ""  # the rest of a comment header is a description, not content
         if ":" in body:
-            return key, body.split(":", 1)[1].strip()
+            return key, body.split(":", 1)[1].strip()  # content may follow the colon
+        # No colon: accept an all upper case line with no condition symbols in it.
         if body == body.upper() and not re.search(r"[=<>'\"]", body):
             return key, ""
     return None
@@ -212,7 +241,7 @@ def is_empty(text):
 
 
 # ---------------------------------------------------------------------------
-# Building and checking the PhiQuery
+# 4. Reading and checking each section
 # ---------------------------------------------------------------------------
 
 def parse_n(text):
@@ -260,18 +289,44 @@ def parse_f_vect(text, n):
 
 
 def parse_select(text, n, group_attrs):
-    """Read S: grouping attributes, aggregates or expressions over them."""
-    items = []
+    """Read S: grouping attributes, aggregates or expressions over them.
+
+    Returns (list of SelectItem, plain). `plain` is True for a plain select:
+    n = 0, no grouping attributes and no aggregates in S. Only a plain select
+    may use * (it is expanded to every column of sales, in table order).
+    """
+    # Parse every item first; * is kept as None until we know the query is plain.
+    parsed = []
     for item in split_list(text or ""):
+        if item == ALL_COLUMNS:
+            parsed.append((item, None))
+            continue
         try:
-            expression = parse_expression(item, n)
-            translate(expression, ExprContext("select", group_attrs))  # type check only
+            parsed.append((item, parse_expression(item, n)))
+        except PhiError as exc:
+            raise PhiError(f"SELECT ATTRIBUTE(S): {exc}") from None
+    if not parsed:
+        raise PhiError("SELECT ATTRIBUTE(S) is empty. List at least one attribute or aggregate.")
+
+    uses_aggregates = any(aggregates_in(expression) for _, expression in parsed if expression)
+    plain = n == 0 and not group_attrs and not uses_aggregates
+    if not plain and any(expression is None for _, expression in parsed):
+        raise PhiError("SELECT ATTRIBUTE(S): * (every column) is only allowed in a plain select: "
+                       "n = 0, no grouping attributes (V) and no aggregates in S.")
+
+    # Check every item in its context: plain selects read the row, others the group.
+    context = ExprContext("row" if plain else "select", group_attrs)
+    items = []
+    for item, expression in parsed:
+        if expression is None:  # * -> cust, prod, day, ...
+            items += [SelectItem(column, parse_expression(column)) for column in SALES_COLUMNS]
+            continue
+        try:
+            translate(expression, context)  # type check only
         except PhiError as exc:
             raise PhiError(f"SELECT ATTRIBUTE(S): {exc}") from None
         items.append(SelectItem(item, expression))
-    if not items:
-        raise PhiError("SELECT ATTRIBUTE(S) is empty. List at least one attribute or aggregate.")
-    return items
+    return items, plain
 
 
 def parse_predicates(text, n, group_attrs, warnings):
@@ -348,6 +403,10 @@ def add_missing_aggregates(query):
                                   f"so it was added.")
 
 
+# ---------------------------------------------------------------------------
+# 5. Building the PhiQuery
+# ---------------------------------------------------------------------------
+
 def build_query(sections):
     """Build a checked PhiQuery from {section key: content text}.
 
@@ -364,16 +423,29 @@ def build_query(sections):
     if n > 0 and "SIGMA" not in sections:
         raise PhiError(f"n is {n}, so the section {SECTION_TITLES['SIGMA']}: is needed.")
 
+    select, plain = parse_select(sections["S"], n, group_attrs)
+    aggregates = parse_f_vect(sections["F"], n)
+    if plain:
+        # A plain select has no groups, so aggregates and HAVING make no sense.
+        if not is_empty(sections.get("G")):
+            raise PhiError(f"{SECTION_TITLES['G']}: this is a plain select (n = 0, no grouping "
+                           f"attributes and no aggregates in S), so there are no groups to "
+                           f"filter. Put conditions on rows in WHERE.")
+        if aggregates:
+            warnings.append("F-VECT is not used by a plain select (no grouping), so it was ignored.")
+            aggregates = []
+
     query = PhiQuery(
-        select=parse_select(sections["S"], n, group_attrs),
+        select=select,
         n=n,
         group_attrs=group_attrs,
-        aggregates=parse_f_vect(sections["F"], n),
+        aggregates=aggregates,
         predicates=parse_predicates(sections.get("SIGMA"), n, group_attrs, warnings),
         having=parse_condition(sections.get("G"), n, group_attrs, "having",
                                SECTION_TITLES["G"]),
         where=parse_condition(sections.get("WHERE"), n, group_attrs, "where",
                               SECTION_TITLES["WHERE"]),
+        plain=plain,
         warnings=warnings,
     )
     add_missing_aggregates(query)

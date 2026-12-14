@@ -78,7 +78,7 @@ Run these from the project folder with the virtual environment's Python
 
 The generator tells the two input formats apart by itself: a file whose first line starts
 with `select` (and is not the `SELECT ATTRIBUTE(S):` header) is read as an ESQL query.
-Before generating, it prints how it classified the query: a plain group-by, an MF query
+Before generating, it prints how it classified the query: a plain select, a plain group-by, an MF query
 (each grouping variable stays within its own group) or an EMF query. It also prints the
 number of scans.
 
@@ -161,6 +161,8 @@ How the engine turns it into Phi operands:
 Rules:
 - **Clauses:** `from` must be `sales`. The clauses go in the order select, from, where,
   group by, such that, having. Without `;` or `:` in the group by, it is a plain group-by (n = 0).
+  GROUP BY may be left out. With no aggregates in select it is then a plain select
+  (`select * from sales where state = 'NY'`); with aggregates it is one group over all rows.
 - **Aggregates:** written as `sum(x.quant)`. An aggregate over the whole group is written
   without a variable: `avg(quant)`.
 - **Such that conditions:** they may be separated by commas (handout style) or joined with
@@ -194,8 +196,8 @@ HAVING_CONDITION(G):
 
 | Section | Meaning | Notes |
 |---|---|---|
-| `SELECT ATTRIBUTE(S)` | S: output columns | Grouping attributes, aggregates, or expressions of them (e.g. `1_sum_quant / 2_sum_quant`). The text is used as the column header. |
-| `NUMBER OF GROUPING VARIABLES(n)` | n | `0` gives a plain group-by. |
+| `SELECT ATTRIBUTE(S)` | S: output columns | Grouping attributes, aggregates, or expressions of them (e.g. `1_sum_quant / 2_sum_quant`). The text is used as the column header. `*` (all columns) is only allowed in a plain select. |
+| `NUMBER OF GROUPING VARIABLES(n)` | n | `0` gives a plain group-by, or a plain select if V is empty and S has no aggregates. |
 | `GROUPING ATTRIBUTES(V)` | V: group-by columns | May be empty (one group for the whole table). |
 | `F-VECT([F])` | F: aggregates to compute | Aggregates used elsewhere but missing here are added with a warning. |
 | `SELECT CONDITION-VECT([σ])` | One predicate per grouping variable | One per line, or separated by `;`. |
@@ -203,6 +205,13 @@ HAVING_CONDITION(G):
 | `WHERE` | Filter applied to rows before grouping | Optional; `NONE` or empty means no WHERE. |
 
 Other details:
+- **Plain select.** With n = 0, V empty and no aggregates in S, the query is not a grouping
+  query. The program outputs the S columns of every row that passes WHERE, one output row per
+  sales row, as SQL's `select ... from sales where ...` does. S may then use `*` and expressions
+  over any column (e.g. `quant * 2`). HAVING is an error and F-VECT is ignored (with a warning).
+  See `queries/q11.txt`.
+- **Bare columns in grouping queries.** In any other query, a column in S or HAVING must be
+  a grouping attribute (in V) or be inside an aggregate. Otherwise the error explains this.
 - **Aggregate names.** `1_sum_quant` (spec style) and `sum_1_quant` (handout style) are the same aggregate.
   Whole-group aggregates are written `sum_quant` or `0_sum_quant`. `sum(1.quant)` and `avg(quant)` also work.
 - **In predicates:**
@@ -233,6 +242,9 @@ Other details:
 
 The scan plan is written as a comment at the top of each generated program.
 
+A **plain select** needs no mf-structure. Its program has one scan that applies WHERE and
+builds one output row per sales row, in table order like SQL (Parts 1 to 4 instead of 1 to 8).
+
 **NULLs follow SQL rules.** An aggregate with no matching rows is NULL (count is 0).
 Any comparison with NULL is unknown, and unknown counts as false in HAVING and in the predicates.
 The generated program never crashes on NULLs.
@@ -241,8 +253,8 @@ The generated program never crashes on NULLs.
 
 Each query has a Phi file (`queries/qN.txt`), the same query in ESQL
 (`queries/esql/qN_esql.txt`) and the equivalent standard SQL (`queries/qN.sql`). The SQL
-versions use outer joins so that groups with no matching rows still appear. All 20
-query files (10 Phi + 10 ESQL) match their SQL (`python compare.py --all`).
+versions use outer joins so that groups with no matching rows still appear. All 22
+query files (11 Phi + 11 ESQL) match their SQL (`python compare.py --all`).
 
 | Query | Shows |
 |---|---|
@@ -256,6 +268,7 @@ query files (10 Phi + 10 ESQL) match their SQL (`python compare.py --all`).
 | q8 | Predicate using a whole-group aggregate: sales above the customer's own average |
 | q9 | min, max and count with date (`BETWEEN`) and day conditions, plus HAVING |
 | q10 | Grouping variables with no matching rows: NULL aggregates and count 0 |
+| q11 | Plain select, no grouping: `select * from sales where state='NY' and year=2016` (521 rows) |
 
 Note: the spec's sample query uses `year=2009`, but this data covers 2016 to 2020, so q1 uses 2016.
 
@@ -280,6 +293,11 @@ output/             generated programs (created by generator.py, not kept in git
 tests/              unit tests (parser, esql, aggregates, translator, analyzer, compare, interactive)
 test_generator.py   end-to-end tests: every query runs and matches its SQL
 ```
+
+Each source file starts with a **Map of this file** in its docstring. The map lists
+the file's numbered parts, and the same numbers mark the parts in the code. A
+generated program has a similar map ("How this program works", Parts 1 to 8, or 1 to 4
+for a plain select).
 
 ## Limitations
 

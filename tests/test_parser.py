@@ -9,6 +9,7 @@ import pytest
 
 from phi.errors import PhiError
 from phi.parser import parse_text, split_sections
+from phi.schema import SALES_COLUMNS
 
 # The example from the project spec, pasted with curly quotes as in the PDF.
 SPEC_EXAMPLE = """
@@ -180,6 +181,48 @@ def test_missing_and_repeated_sections():
     with pytest.raises(PhiError, match="SELECT CONDITION-VECT"):
         parse_text("SELECT ATTRIBUTE(S):\ncust\nNUMBER OF GROUPING VARIABLES(n):\n1\n"
                    "GROUPING ATTRIBUTES(V):\ncust\nF-VECT([F]):\nNONE\n")
+
+
+def test_plain_select_with_star():
+    """n = 0, no V and no aggregates in S is a plain select; * expands to every column."""
+    query = parse_text(open("queries/q11.txt").read())
+    assert query.plain
+    assert [item.text for item in query.select] == list(SALES_COLUMNS)
+    assert query.aggregates == [] and query.group_attrs == []
+    assert query.where.text == "state = 'NY' and year = 2016"
+
+
+def test_plain_select_ignores_f_vect_and_rejects_having():
+    """A plain select may use expressions over row columns; F-VECT is dropped, HAVING is an error."""
+    query = make_query(select="cust, quant * 2", n="0", group="", f_vect="sum_quant", sigma="")
+    assert query.plain and query.aggregates == []
+    assert any("F-VECT is not used" in warning for warning in query.warnings)
+    with pytest.raises(PhiError, match="plain select .* Put conditions on rows in WHERE"):
+        make_query(select="cust", n="0", group="", f_vect="", sigma="", having="quant > 5")
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"select": "*, sum_quant", "n": "0", "group": "", "f_vect": "", "sigma": ""},   # aggregate
+    {"select": "*", "n": "0", "group": "cust", "f_vect": "", "sigma": ""},          # V given
+    {"select": "*"},                                                              # n = 1
+])
+def test_star_only_in_plain_select(kwargs):
+    """* is rejected as soon as the query groups (n > 0, V given or aggregates in S)."""
+    with pytest.raises(PhiError, match="only allowed in a plain select"):
+        make_query(**kwargs)
+
+
+def test_grouping_query_still_is_a_grouping_query():
+    """Aggregates in S with no V stay one group over all rows, not a plain select."""
+    query = make_query(select="sum_quant", n="0", group="", f_vect="", sigma="")
+    assert not query.plain
+
+
+def test_bare_column_error_explains_grouping():
+    """A bare column that is not in V gets the 'grouping queries' explanation."""
+    with pytest.raises(PhiError, match="MF/EMF queries are grouping queries.*inside an aggregate "
+                                       "such as max_quant"):
+        make_query(select="cust, quant")
 
 
 def test_plain_comments_are_not_headers():

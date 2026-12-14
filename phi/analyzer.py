@@ -8,12 +8,26 @@ Purpose: Decide how the generated program will scan the sales table:
              (EMF, loop over all entries of the mf-structure);
            - which grouping variables depend on aggregates of others, and
              so which scans they can share (paper Section 4.2).
+
+Map of this file:
+    1. ScanPlan           the result: scan levels, MF/EMF per variable, dependencies
+    2. MF or EMF          lookup_kind() decides it for one grouping variable
+    3. Scan order         find_dependencies() and build_levels() (a topological sort)
+    4. Entry points       analyze() builds the ScanPlan; classify() describes the
+                          query in one line for the "Query type:" message
+
+Example (queries/q5.txt): variable 2's predicate uses 1_avg_quant, so
+variable 1 is computed in scan 1 and variable 2 in scan 2.
 """
 
 from dataclasses import dataclass
 
 from phi.errors import PhiError
 from phi.translator import ColumnRef, Comparison, aggregates_in, bare_columns_in, conjuncts
+
+# ---------------------------------------------------------------------------
+# 1. The scan plan
+# ---------------------------------------------------------------------------
 
 # How a grouping variable finds the entries a row belongs to.
 LOOKUP_MF = "mf"    # only the row's own group: mf_structure[group_key(row)]
@@ -53,6 +67,10 @@ class ScanPlan:
         return lines
 
 
+# ---------------------------------------------------------------------------
+# 2. MF or EMF lookup for one grouping variable
+# ---------------------------------------------------------------------------
+
 def is_group_equality(node, var, attribute):
     """True if `node` is `var.attribute = attribute` (either order)."""
     if not (isinstance(node, Comparison) and node.op == "=="):
@@ -80,6 +98,10 @@ def lookup_kind(var, predicate, group_attrs):
         return LOOKUP_MF
     return LOOKUP_EMF
 
+
+# ---------------------------------------------------------------------------
+# 3. Dependencies between grouping variables and the scan order
+# ---------------------------------------------------------------------------
 
 def find_dependencies(query):
     """Map each grouping variable to the variables (1..n) whose aggregates its predicate uses."""
@@ -118,6 +140,10 @@ def build_levels(variables, dependencies):
     return levels
 
 
+# ---------------------------------------------------------------------------
+# 4. Entry points
+# ---------------------------------------------------------------------------
+
 def analyze(query):
     """Build the ScanPlan for a checked PhiQuery."""
     dependencies = find_dependencies(query)
@@ -133,7 +159,12 @@ def analyze(query):
 
 
 def classify(query, plan):
-    """Describe the kind of query in one line, e.g. 'EMF query: 2 grouping variables, 1 scan after scan 0'."""
+    """Describe the kind of query in one line, shown as "Query type: ..." by generator.py.
+
+    e.g. "MF query (3 grouping variables, each within its own group), 1 scan after scan 0"
+    """
+    if query.plain:
+        return "plain select (no grouping: one output row per sales row that passes WHERE), 1 scan"
     if query.n == 0:
         kind = "plain group-by query (no grouping variables)"
     elif any(plan.lookup[var] == LOOKUP_EMF for var in range(1, query.n + 1)):

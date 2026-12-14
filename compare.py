@@ -14,6 +14,12 @@ Usage:
                                       compare the ESQL version of q3 with q3.sql
     python compare.py --all           compare every query, in both formats
     python compare.py q3 --show       also print both result tables
+
+Map of this file:
+    1. Finding queries     query_paths(), all_query_names(), all_esql_paths()
+    2. Normalizing         normalize_value(), normalize_rows(): round numbers, sort rows
+    3. Comparing           run_generated_program(), compare_query()
+    4. main                command line, one MATCH / DIFFERENT line per query
 """
 
 import argparse
@@ -32,6 +38,10 @@ from phi.errors import PhiError
 from phi.esql import parse_any_file
 from sql import run_sql_file
 
+# ---------------------------------------------------------------------------
+# 1. Finding the query files
+# ---------------------------------------------------------------------------
+
 # Folder that holds the qN.txt / qN.sql pairs.
 QUERY_DIR = "queries"
 
@@ -39,10 +49,6 @@ QUERY_DIR = "queries"
 # compared with the matching queries/qN.sql.
 ESQL_DIR = os.path.join(QUERY_DIR, "esql")
 ESQL_SUFFIX = "_esql"
-
-# Numbers are rounded to this many decimal places before comparing,
-# so 460.65 (Python float) and 460.6500000000 (PostgreSQL numeric) match.
-DECIMAL_PLACES = 4
 
 
 def query_paths(name):
@@ -80,9 +86,18 @@ def all_esql_paths():
     return sorted(paths, key=natural_key)
 
 
+# ---------------------------------------------------------------------------
+# 2. Normalizing results so equal answers compare equal
+# ---------------------------------------------------------------------------
+
+# Numbers are rounded to this many decimal places before comparing,
+# so 460.65 (Python float) and 460.6500000000 (PostgreSQL numeric) match.
+DECIMAL_PLACES = 4
+
+
 def normalize_value(value):
     """Make equal values look equal: numbers become floats rounded to DECIMAL_PLACES."""
-    if isinstance(value, bool):
+    if isinstance(value, bool):  # bool is a kind of int in Python; keep it as is
         return value
     if isinstance(value, (int, float, decimal.Decimal)):
         return round(float(value), DECIMAL_PLACES)
@@ -95,8 +110,15 @@ def normalize_rows(rows):
     return sorted(normalized, key=lambda row: [(value is None, value) for value in row])
 
 
+# ---------------------------------------------------------------------------
+# 3. Running both sides and comparing
+# ---------------------------------------------------------------------------
+
 def run_generated_program(program_path):
-    """Load a generated program as a module and return the rows from its run_query()."""
+    """Load a generated program as a module; return its OUTPUT_HEADERS and the rows of run_query().
+
+    Importing does not print anything: main() only runs under __main__.
+    """
     module_name = "generated_" + os.path.splitext(os.path.basename(program_path))[0]
     spec = importlib.util.spec_from_file_location(module_name, program_path)
     module = importlib.util.module_from_spec(spec)
@@ -142,6 +164,10 @@ def compare_query(name, show=False):
         lines.append(f"  only in SQL:       {row}")
     return False, "\n".join(lines)
 
+
+# ---------------------------------------------------------------------------
+# 4. main
+# ---------------------------------------------------------------------------
 
 def read_arguments(argv):
     """Read the command line options."""

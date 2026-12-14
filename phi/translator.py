@@ -20,6 +20,23 @@ the helpers in RUNTIME_HELPERS, which follow SQL rules: a comparison with
 NULL is unknown, and unknown is treated as false at the end. Division by zero
 also gives NULL. This way the generated program never crashes on NULLs.
 Parts with no nullable values are written as plain, readable Python.
+
+Examples, for the predicate of grouping variable 1:
+    1.state = 'NY' and 1.quant > 100
+      -> row['state'] == 'NY' and row['quant'] > 100
+    1.state = 'NY' and 1.quant > avg_quant         (avg_quant can be NULL)
+      -> sql_and(row['state'] == 'NY', compare(row['quant'], '>', entry['0_avg_quant']))
+
+Map of this file:
+    1. Tokens               tokenize()                text -> list of Token
+    2. Syntax tree nodes    Literal, ColumnRef, AggregateRef, Comparison, ...
+    3. Parser               ExpressionParser, parse_expression()   tokens -> tree
+    4. Tree helpers         walk(), aggregates_in(), variables_in(), conjuncts()
+                            (used by parser.py and analyzer.py to inspect a tree)
+    5. Translation          ExprContext, Translator, translate(), translate_condition()
+                            tree -> Python code, with type and name checks
+    6. Runtime helpers      RUNTIME_HELPERS: compare, arith, sql_and, sql_or, sql_not,
+                            copied as text into every generated program
 """
 
 import datetime
@@ -31,7 +48,7 @@ from phi.errors import PhiError
 from phi.schema import SALES_COLUMNS, TYPE_NAMES, column_list
 
 # ---------------------------------------------------------------------------
-# Tokens
+# 1. Tokens
 # ---------------------------------------------------------------------------
 
 # Order matters: "1.state" must be read as a variable column before the
@@ -93,7 +110,7 @@ def tokenize(text):
 
 
 # ---------------------------------------------------------------------------
-# Syntax tree nodes. Every node remembers its start/end in the source text so
+# 2. Syntax tree nodes. Every node remembers its start/end in the source text so
 # error messages can quote exactly what the user typed.
 # ---------------------------------------------------------------------------
 
@@ -186,7 +203,7 @@ class Expression:
 
 
 # ---------------------------------------------------------------------------
-# Parser (recursive descent). Precedence, lowest first:
+# 3. Parser (recursive descent). Precedence, lowest first:
 #   OR < AND < NOT < comparison / IS NULL / BETWEEN / IN < + - < * / % < unary -
 # ---------------------------------------------------------------------------
 
@@ -460,7 +477,7 @@ def parse_expression(text, n=None):
 
 
 # ---------------------------------------------------------------------------
-# Tree walking helpers (used by the parser and the analyzer)
+# 4. Tree walking helpers (used by the parser and the analyzer)
 # ---------------------------------------------------------------------------
 
 def child_nodes(node):
@@ -508,7 +525,7 @@ def conjuncts(node):
 
 
 # ---------------------------------------------------------------------------
-# Translation to Python code
+# 5. Translation to Python code
 # ---------------------------------------------------------------------------
 
 # Where an expression appears; this decides which names are allowed.
@@ -517,14 +534,21 @@ CONTEXT_NAMES = {
     "predicate": "a such-that predicate",
     "having": "HAVING",
     "select": "SELECT",
+    "row": "SELECT",
 }
+
+# Kinds whose bare columns are read from the sales row itself, not from a group:
+#   "where" - WHERE is applied to each row before grouping
+#   "row"   - the SELECT items of a plain select (no grouping at all)
+ROW_KINDS = ("where", "row")
 
 
 @dataclass
 class ExprContext:
     """Where an expression is used.
 
-    kind:        "where", "predicate", "having" or "select"
+    kind:        "where", "predicate", "having", "select", or "row" (the SELECT
+                 items of a plain select, which read each sales row directly)
     group_attrs: the grouping attributes V
     var:         for kind "predicate", the grouping variable it defines
     """
@@ -564,7 +588,10 @@ class Translator:
         return f"'{self.source(node)}' ({TYPE_NAMES[translated.type]})"
 
     def translate(self, node):
-        """Translate any node by calling the method for its class."""
+        """Translate any node by calling the method for its class.
+
+        For example a Comparison node goes to translate_comparison().
+        """
         method = getattr(self, "translate_" + type(node).__name__.lower())
         return method(node)
 
@@ -588,7 +615,7 @@ class Translator:
                                        f"{node.var}_sum_quant")
             return Translated(f"row['{node.column}']", column_type, False)
 
-        if kind == "where":  # WHERE looks at the raw row
+        if kind in ROW_KINDS:  # WHERE and plain selects look at the raw row
             return Translated(f"row['{node.column}']", column_type, False)
 
         if node.column in self.context.group_attrs:  # grouping attribute of the group
@@ -597,12 +624,18 @@ class Translator:
         if kind == "predicate":
             raise self.error(node, f"'{node.column}' is not a grouping attribute, so write "
                                    f"{self.context.var}.{node.column} to use the column of the row")
-        raise self.error(node, f"'{node.column}' is not a grouping attribute, so {CONTEXT_NAMES[kind]} "
-                               f"cannot use it alone. Use an aggregate such as max_{node.column}")
+        listed = ", ".join(self.context.group_attrs) or "none"
+        raise self.error(node, f"'{node.column}' is not a grouping attribute. MF/EMF queries are "
+                               f"grouping queries, so a column in {CONTEXT_NAMES[kind]} must be one "
+                               f"of the grouping attributes V (the group by list; now: {listed}) "
+                               f"or be inside an aggregate such as max_{node.column}. To list rows "
+                               f"without grouping, use n = 0, no V and no aggregates in SELECT")
 
     def translate_aggregateref(self, node):
         """Aggregates are read from the mf-structure entry of the group."""
         aggregate = node.aggregate
+        if self.context.kind == "row":  # the parser never makes a plain select with aggregates
+            raise self.error(node, f"A plain select cannot use the aggregate '{self.source(node)}'")
         if self.context.kind == "where":
             raise self.error(node, f"WHERE is applied to single rows before grouping, so it "
                                    f"cannot use the aggregate '{self.source(node)}'. Use HAVING")
@@ -741,7 +774,7 @@ def translate_condition(expression, context):
 
 
 # ---------------------------------------------------------------------------
-# Helper functions copied into every generated program. The translated code
+# 6. Runtime helpers, copied into every generated program. The translated code
 # above calls them, so they must stay in sync with translate().
 # ---------------------------------------------------------------------------
 
